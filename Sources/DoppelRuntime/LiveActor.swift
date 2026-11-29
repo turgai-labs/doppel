@@ -113,6 +113,12 @@ public final class LiveActor {
     /// Its property `name`, stored or computed, as `Codable` writes it: a computed one's getter
     /// runs on the actor, as reading it in Swift does.
     public func read(_ name: String) async throws -> Portable {
+        let (value, type) = try await property(name)
+        return try evaluator.portable(value, as: type)
+    }
+
+    /// Its property `name`, as it holds it or its getter works it out, and its type.
+    private func property(_ name: String) async throws -> (Value, SwiftType) {
         guard let property = declaration.properties[name], !property.isStatic else {
             throw Trap(message: "'\(declaration.name)' has no '\(name)'")
         }
@@ -124,7 +130,14 @@ public final class LiveActor {
         } else {
             throw Trap(message: "'\(declaration.name)' has no '\(name)' to read")
         }
-        return try evaluator.portable(value, as: evaluator.program.type(of: property, in: declaration))
+        return (value, evaluator.program.type(of: property, in: declaration))
+    }
+
+    /// Its property `name`, stored or computed, as the host holds it: as `read(_:)` gives it, with
+    /// each closure in it a function the host can call while it holds it.
+    public func value(of name: String) async throws -> DoppelValue {
+        let (value, type) = try await property(name)
+        return try evaluator.held(value, as: type)
     }
 
     /// The `Task { … }` its code started as `id`, run.

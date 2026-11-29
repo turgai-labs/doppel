@@ -5,6 +5,12 @@ import Doppel
 /// as `{"case": {"label": value}}`, `nil` as null.
 extension Evaluator {
     func portable(_ value: Value, as type: SwiftType) throws -> Portable {
+        try held(value, as: type).portable()
+    }
+
+    /// `value` as the host holds it: as `portable(_:as:)` gives it, but a closure as a function the
+    /// host can call, not refused.
+    func held(_ value: Value, as type: SwiftType) throws -> DoppelValue {
         switch (value, type) {
         case (.int(let number), _): return .int(number)
         case (.double(let number), _): return .double(number)
@@ -14,23 +20,23 @@ extension Evaluator {
         case (.fixed, _):
             // As `Codable` writes it, a number; one past `Int`'s range only as a `Double` holds it.
             guard let integer = Integer(value) else { return .null }
-            return Self.portableInteger(integer.value)
+            return DoppelValue(Self.portableInteger(integer.value))
         case (.void, _): return .null
         case (.optional(nil), _): return .null
-        case (.optional(let wrapped?), _): return try portable(wrapped, as: type.unwrapped)
+        case (.optional(let wrapped?), _): return try held(wrapped, as: type.unwrapped)
         case (.array(let elements), .array(let element)):
-            return .array(try elements.map { try portable($0, as: element) })
+            return .array(try elements.map { try held($0, as: element) })
         case (.set(let elements), .named("Set", let arguments)) where arguments.count == 1:
-            return .array(try elements.map { try portable($0, as: arguments[0]) })
-        case (.set(let elements), _): return .array(try elements.map { try portable($0, as: .dynamic) })
-        case (.array(let elements), _): return .array(try elements.map { try portable($0, as: .dynamic) })
+            return .array(try elements.map { try held($0, as: arguments[0]) })
+        case (.set(let elements), _): return .array(try elements.map { try held($0, as: .dynamic) })
+        case (.array(let elements), _): return .array(try elements.map { try held($0, as: .dynamic) })
         case (.dictionary(let pairs), .dictionary(let key, let valueType)) where key == .string:
             return .object(
                 try pairs.map { pair in
                     guard case .string(let name) = pair.key else {
                         throw Trap(message: "a dictionary's key isn't a string")
                     }
-                    return (name, try portable(pair.value, as: valueType))
+                    return (name, try held(pair.value, as: valueType))
                 })
         case (.dictionary(let pairs), .dictionary(let key, let valueType)) where key == .int:
             // `Codable` writes a dictionary keyed by `Int` as an object, each key as its digits.
@@ -39,22 +45,22 @@ extension Evaluator {
                     guard case .int(let number) = pair.key else {
                         throw Trap(message: "a dictionary's key isn't an Int")
                     }
-                    return (String(number), try portable(pair.value, as: valueType))
+                    return (String(number), try held(pair.value, as: valueType))
                 })
         case (.dictionary(let pairs), .dictionary(let key, let valueType)):
             // `Codable` writes a dictionary whose keys aren't strings as its keys and values in turn.
-            return .array(try pairs.flatMap { [try portable($0.key, as: key), try portable($0.value, as: valueType)] })
+            return .array(try pairs.flatMap { [try held($0.key, as: key), try held($0.value, as: valueType)] })
         case (.dictionary(let pairs), _):
             return .object(
                 try pairs.map { pair in
                     guard case .string(let name) = pair.key else {
                         throw Trap(message: "a dictionary's key isn't a string")
                     }
-                    return (name, try portable(pair.value, as: .dynamic))
+                    return (name, try held(pair.value, as: .dynamic))
                 })
         case (.tuple(let elements), .tuple(let types, _)):
-            return .array(try zip(elements, types).map { try portable($0, as: $1) })
-        case (.tuple(let elements), _): return .array(try elements.map { try portable($0, as: .dynamic) })
+            return .array(try zip(elements, types).map { try held($0, as: $1) })
+        case (.tuple(let elements), _): return .array(try elements.map { try held($0, as: .dynamic) })
         case (.structure(let name, let fields), _):
             guard let declaration = program.type(named: name) else { throw Trap(message: "no type '\(name)'") }
             // As synthesized `Codable` writes it: each property its keys name, by its key; an
@@ -64,12 +70,12 @@ extension Evaluator {
                 try zip(declaration.storedNames, fields).enumerated().compactMap { index, pair in
                     if case .optional(nil) = pair.1 { return nil }
                     guard let key = keys.map({ $0[pair.0] }) ?? pair.0 else { return nil }
-                    return (key, try portable(pair.1, as: fieldType(declaration, index)))
+                    return (key, try held(pair.1, as: fieldType(declaration, index)))
                 })
         case (.enumCase(let name, let caseName, let values), _):
             guard let declaration = program.type(named: name) else { throw Trap(message: "no type '\(name)'") }
             if values.isEmpty {
-                if let raw = rawValue(of: name, caseName) { return try portable(raw, as: .dynamic) }
+                if let raw = rawValue(of: name, caseName) { return try held(raw, as: .dynamic) }
                 return .string(caseName)
             }
             let parameters = declaration.caseValues(caseName)
@@ -79,18 +85,20 @@ extension Evaluator {
                     .object(
                         try zip(parameters, values).enumerated().compactMap { index, pair in
                             if case .optional(nil) = pair.1 { return nil }
-                            return (pair.0.label ?? "_\(index)", try portable(pair.1, as: pair.0.type))
+                            return (pair.0.label ?? "_\(index)", try held(pair.1, as: pair.0.type))
                         })
                 )
             ])
         case (.date, _), (.decimal, _), (.uuid, _), (.url, _), (.data, _):
-            return Self.foundationPortable(value) ?? .null
+            return DoppelValue(Self.foundationPortable(value) ?? .null)
         case (.actor, _): return .reference(host.itself)
         case (.object(let handle), _): return .reference(handle)
         case (.duration(let duration), _):
             let (seconds, attoseconds) = duration.components
             return .double(Double(seconds) + Double(attoseconds) / 1e18)
-        case (.function, _), (.task, _), (.metatype, _), (.stream, _), (.continuation, _), (.streamIterator, _):
+        case (.function(let function), _):
+            return .function(DoppelFunction(function, type: type, of: self))
+        case (.task, _), (.metatype, _), (.stream, _), (.continuation, _), (.streamIterator, _):
             throw Trap(message: "a function can't be sent to another object")
         }
     }
