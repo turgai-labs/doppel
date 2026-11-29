@@ -204,6 +204,7 @@ extension Resolver {
     // MARK: Conditions
 
     /// A branch's statements; of an `if` or `switch` that's a value, its one expression, returned.
+    /// Valued `.unresolved`, it's a closure's whose type its first branch says.
     private func branch(_ list: CodeBlockItemListSyntax, valued: SwiftType?) -> [Statement] {
         guard let valued, let only = list.first,
             let value = only.item.as(ExprSyntax.self) ?? only.item.as(ExpressionStmtSyntax.self)?.expression
@@ -213,6 +214,12 @@ extension Resolver {
         }
         if let nested = value.as(SwitchExprSyntax.self), Self.isValued(nested) {
             return [switchStatement(nested, valued: valued)]
+        }
+        if valued == .unresolved {
+            guard let typed = expression(value, expecting: context.result) else { return [] }
+            let type = context.result ?? typed.type
+            context.result = type
+            return convert(typed, to: type, at: value, as: .returned).map { [.return($0)] } ?? []
         }
         guard let typed = expression(value, expecting: valued),
             let converted = convert(typed, to: valued, at: value, as: .returned)

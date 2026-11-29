@@ -782,27 +782,8 @@ extension Resolver {
             }
         }
         let closure = Closure(parameters: unpacked == nil ? names.count : 1)
-        let resultBefore = result
-        closure.body =
-            unpacking
-            + within(closureContext) {
-                let statements = syntax.statements
-                if statements.count == 1, let only = statements.first, let value = only.item.as(ExprSyntax.self),
-                    !Self.isAssignment(value),
-                    !value.is(IfExprSyntax.self), !value.is(SwitchExprSyntax.self)
-                {
-                    guard let typed = expression(value, expecting: resultBefore == .void ? nil : resultBefore) else {
-                        return []
-                    }
-                    if let declared = resultBefore {
-                        if declared == .void { return [.expression(typed)] }
-                        return convert(typed, to: declared, at: value, as: .returned).map { [.return($0)] } ?? []
-                    }
-                    closureContext.result = typed.type
-                    return [.return(typed)]
-                }
-                return self.statements(statements)
-            }
+        // Its body as a function's is: a closure is a function that captures.
+        closure.body = unpacking + resolveBody(syntax.statements, context: closureContext, at: syntax)
         closure.slots = closureContext.frame.slots
         let effects = Effects(async: closureContext.awaited, throwing: closureContext.threw)
         if let expectedEffects {

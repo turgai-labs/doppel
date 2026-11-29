@@ -416,30 +416,38 @@ extension Resolver {
         return resolved
     }
 
-    /// A body's statements, resolved in `context`: one of a single expression returns it, and one
-    /// that can end without returning returns nothing, which only a function returning nothing can.
+    /// A body's statements, resolved in `context`: a function's or a closure's, the same, as Swift
+    /// has them. One of a single expression returns it, and one that can end without returning
+    /// returns nothing, which only a function returning nothing can. A closure whose result isn't
+    /// known gives what its single expression, its first branch, or its first `return` gives.
     @discardableResult
     func resolveBody(_ statements: CodeBlockItemListSyntax, context: FunctionContext, at node: some SyntaxProtocol)
         -> [Statement]
     {
         within(context) {
+            let inferred = context.kind == .closure && context.result == nil
             let result = context.result ?? .void
             // A body that's one `if` or `switch` whose branches are each one expression returns
             // the branch's value, as Swift 5.9 has it.
-            if result != .void, statements.count == 1, let only = statements.first,
+            if result != .void || inferred, statements.count == 1, let only = statements.first,
                 let branching = Self.branchingValue(only)
             {
                 if let ifExpr = branching.as(IfExprSyntax.self), Self.isValued(ifExpr) {
-                    return [ifStatement(ifExpr, valued: result)]
+                    return [ifStatement(ifExpr, valued: inferred ? .unresolved : result)]
                 }
                 if let switchExpr = branching.as(SwitchExprSyntax.self), Self.isValued(switchExpr) {
-                    return [switchStatement(switchExpr, valued: result)]
+                    return [switchStatement(switchExpr, valued: inferred ? .unresolved : result)]
                 }
             }
             if statements.count == 1, let only = statements.first, let value = only.item.as(ExprSyntax.self),
-                result != .void, !value.is(AssignmentExprSyntax.self), !Self.isAssignment(value)
+                result != .void || inferred, !value.is(AssignmentExprSyntax.self), !Self.isAssignment(value),
+                !value.is(IfExprSyntax.self), !value.is(SwitchExprSyntax.self)
             {
-                guard let typed = expression(value, expecting: result) else { return [] }
+                guard let typed = expression(value, expecting: inferred ? nil : result) else { return [] }
+                if inferred {
+                    context.result = typed.type
+                    return [.return(typed)]
+                }
                 return convert(typed, to: result, at: value, as: .returned).map { [.return($0)] } ?? []
             }
             let resolved = self.statements(statements)
