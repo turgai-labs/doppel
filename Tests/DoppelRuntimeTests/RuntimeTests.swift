@@ -14,7 +14,7 @@ struct RuntimeTests {
             "Values", "Collections", "Flow", "Characters", "Protocols", "Integers", "Strings", "Functional",
             "Foundation", "Nesting", "Optionals", "Results", "EnumSelf", "NilLiterals", "AsyncSequences",
             "NestedGenerics", "Metatypes", "Streams", "JSON", "Text", "Gaps", "Statics", "Calendars", "FailableInits",
-            "Numbers", "Encodings", "CodingKeys", "Closures",
+            "Numbers", "Encodings", "CodingKeys", "Closures", "Loops",
         ])
     func printsAsSwiftDoes(_ name: String) async throws {
         let code = try String(contentsOf: Self.programs.appendingPathComponent("\(name).swift"), encoding: .utf8)

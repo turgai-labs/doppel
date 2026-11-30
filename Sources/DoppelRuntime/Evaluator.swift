@@ -119,26 +119,30 @@ package final class Evaluator {
             if let otherwise { return try await run(otherwise, in: frame) }
         case .guard(let conditions, let otherwise):
             if try await !holds(conditions, in: frame) { return try await run(otherwise, in: frame) }
-        case .while(let conditions, let body):
-            while try await holds(conditions, in: frame) {
-                switch try await run(body, in: frame) {
+        case .while(let conditions, let body, let slots):
+            // Each pass in a frame of its own: what it binds is its own, as in Swift.
+            while true {
+                let pass = Frame(slots: slots, parent: frame, selfValue: nil)
+                guard try await holds(conditions, in: pass) else { break }
+                switch try await run(body, in: pass) {
                 case .broke: return .next
                 case .returned(let value): return .returned(value)
                 case .next, .continued: continue
                 }
             }
-        case .repeatWhile(let body, let condition):
+        case .repeatWhile(let body, let condition, let slots):
             repeat {
-                switch try await run(body, in: frame) {
+                switch try await run(body, in: Frame(slots: slots, parent: frame, selfValue: nil)) {
                 case .broke: return .next
                 case .returned(let value): return .returned(value)
                 case .next, .continued: break
                 }
             } while try await truth(condition, in: frame)
-        case .forIn(let pattern, let sequence, let body):
+        case .forIn(let pattern, let sequence, let body, let slots):
             for element in try elements(of: try await evaluate(sequence, in: frame)) {
-                guard try await matches(pattern, element, in: frame) else { continue }
-                switch try await run(body, in: frame) {
+                let pass = Frame(slots: slots, parent: frame, selfValue: nil)
+                guard try await matches(pattern, element, in: pass) else { continue }
+                switch try await run(body, in: pass) {
                 case .broke: return .next
                 case .returned(let value): return .returned(value)
                 case .next, .continued: continue

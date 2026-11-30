@@ -43,9 +43,11 @@ package indirect enum Statement {
     case compound(Place, String, Typed)
     case `if`(branches: [(conditions: [Condition], body: [Statement])], otherwise: [Statement]?)
     case `guard`([Condition], otherwise: [Statement])
-    case `while`([Condition], body: [Statement])
-    case repeatWhile(body: [Statement], condition: Typed)
-    case forIn(Pattern, sequence: Typed, body: [Statement])
+    /// A loop: each pass runs in a frame of its own, of `slots`, nested in the one it's in, as
+    /// Swift gives each pass its own bindings.
+    case `while`([Condition], body: [Statement], slots: Int)
+    case repeatWhile(body: [Statement], condition: Typed, slots: Int)
+    case forIn(Pattern, sequence: Typed, body: [Statement], slots: Int)
     case `switch`(Typed, cases: [(patterns: [Pattern], guard: Typed?, body: [Statement])])
     case `return`(Typed?)
     case `throw`(Typed)

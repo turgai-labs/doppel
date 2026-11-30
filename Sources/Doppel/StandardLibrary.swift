@@ -363,6 +363,12 @@ enum StandardLibrary {
             associatedtype Element
         }
 
+        /// What a loop asks for each element: the next, or `nil` once there are no more.
+        protocol IteratorProtocol {
+            associatedtype Element
+            mutating func next() -> Element?
+        }
+
         /// What a `for await` loop asks for each element: the next, or `nil` once there are no more.
         protocol AsyncIteratorProtocol {
             associatedtype Element
@@ -757,9 +763,29 @@ enum StandardLibrary {
             }
         }
 
+        /// A collection's elements one at a time, from its start: what its `makeIterator()` gives. It
+        /// holds the elements as they were when it was made, as a copy of the collection does. Swift's
+        /// is generic over the collection; this one, over its element, which is what code reaches
+        /// through `makeIterator()` and `next()`.
+        struct IndexingIterator<Element>: IteratorProtocol {
+            private var remaining: [Element]
+
+            init(_ elements: [Element]) {
+                remaining = elements
+            }
+
+            mutating func next() -> Element? {
+                remaining.isEmpty ? nil : remaining.removeFirst()
+            }
+        }
+
         extension Collection {
             var first: Element? {
                 isEmpty ? nil : self[startIndex]
+            }
+
+            func makeIterator() -> IndexingIterator<Element> {
+                IndexingIterator(Array(self))
             }
 
             var indices: [Index] {

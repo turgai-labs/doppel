@@ -372,7 +372,7 @@ final class FunctionContext {
     /// What it returns; a closure's, inferred from its first `return` when it isn't known.
     var result: SwiftType?
     let parent: FunctionContext?
-    let frame: Frame
+    private(set) var frame: Frame
     var scopes: [[String: Binding]] = [[:]]
     /// The locals declared without a value that haven't been given one on every path here.
     var unassigned: Set<Local> = []
@@ -437,6 +437,18 @@ final class FunctionContext {
         scopes[scopes.count - 1][name] = Binding(
             name: name, type: type, mutable: mutable, frameDepth: frame.depth, slot: slot)
         return slot
+    }
+
+    /// `body`, resolved in a frame of its own nested in this one, as each pass of a loop runs: what
+    /// a pass binds and declares is its own, as Swift's are, so a closure made in one keeps that
+    /// pass's. What it resolves, and how many slots its frame needs.
+    func inPass<T>(_ body: () -> T) -> (resolved: T, slots: Int) {
+        let outer = frame
+        let pass = Frame(depth: outer.depth + 1)
+        frame = pass
+        defer { frame = outer }
+        let resolved = body()
+        return (resolved, pass.slots)
     }
 
     func withScope<T>(_ body: () -> T) -> T {

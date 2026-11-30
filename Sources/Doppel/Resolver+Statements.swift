@@ -135,17 +135,21 @@ extension Resolver {
         if let throwStmt = stmt.as(ThrowStmtSyntax.self) { return throwStatement(throwStmt).map { [$0] } ?? [] }
         if let whileStmt = stmt.as(WhileStmtSyntax.self) {
             let before = context.unassigned
-            let resolved = context.withScope { () -> Statement in
-                let conditions = self.conditions(whileStmt.conditions)
-                return .while(conditions, body: block(whileStmt.body.statements))
+            // What its conditions bind, and its body, are each pass's own.
+            let pass = context.inPass {
+                context.withScope { () -> ([Condition], [Statement]) in
+                    (self.conditions(whileStmt.conditions), block(whileStmt.body.statements))
+                }
             }
+            let resolved = Statement.while(pass.resolved.0, body: pass.resolved.1, slots: pass.slots)
             context.unassigned = before
             return [resolved]
         }
         if let repeatStmt = stmt.as(RepeatStmtSyntax.self) {
-            let body = block(repeatStmt.body.statements)
+            // Its body is each pass's own; its condition sees none of it, as in Swift.
+            let pass = context.inPass { block(repeatStmt.body.statements) }
             guard let condition = booleanCondition(repeatStmt.condition) else { return [] }
-            return [.repeatWhile(body: body, condition: condition)]
+            return [.repeatWhile(body: pass.resolved, condition: condition, slots: pass.slots)]
         }
         if let forStmt = stmt.as(ForStmtSyntax.self) { return forStatement(forStmt).map { [$0] } ?? [] }
         if stmt.is(BreakStmtSyntax.self) { return [.break] }
@@ -598,14 +602,19 @@ extension Resolver {
         }
         let before = context.unassigned
         defer { context.unassigned = before }
-        return context.withScope { () -> Statement? in
-            guard let pattern = pattern(forStmt.pattern, matching: element) else { return nil }
-            var body = statements(forStmt.body.statements)
-            if let whereClause = forStmt.whereClause, let condition = booleanCondition(whereClause.condition) {
-                body = [.if(branches: [([.boolean(condition)], body)], otherwise: nil)]
+        // What its pattern binds, its `where` clause and its body are each pass's own.
+        let pass = context.inPass {
+            context.withScope { () -> (Pattern, [Statement])? in
+                guard let pattern = pattern(forStmt.pattern, matching: element) else { return nil }
+                var body = statements(forStmt.body.statements)
+                if let whereClause = forStmt.whereClause, let condition = booleanCondition(whereClause.condition) {
+                    body = [.if(branches: [([.boolean(condition)], body)], otherwise: nil)]
+                }
+                return (pattern, body)
             }
-            return .forIn(pattern, sequence: sequence, body: body)
         }
+        guard let (pattern, body) = pass.resolved else { return nil }
+        return .forIn(pattern, sequence: sequence, body: body, slots: pass.slots)
     }
 
     /// `for await element in sequence`, as Swift defines it: the sequence's iterator, made once,
@@ -640,27 +649,32 @@ extension Resolver {
         let before = context.unassigned
         defer { context.unassigned = before }
         return context.withScope { () -> Statement? in
+            // The iterator is the loop's, made once; each pass, a frame nested in its, asks it.
             let slot = context.declare("$iterator", type: makeIterator.type, mutable: true)
-            let iterator = Place.local(Local(depth: 0, slot: slot))
-            // The loop's own `try` and `await` mark its calls to `next()`.
-            let outer = marks
-            marks.awaited = true
-            if forStmt.tryKeyword != nil {
-                marks.tried = outer.tried == .optional || outer.tried == .forced ? outer.tried : .plain
+            let pass = context.inPass { () -> (Condition, [Statement])? in
+                let iterator = Place.local(Local(depth: 1, slot: slot))
+                // The loop's own `try` and `await` mark its calls to `next()`.
+                let outer = marks
+                marks.awaited = true
+                if forStmt.tryKeyword != nil {
+                    marks.tried = outer.tried == .optional || outer.tried == .forced ? outer.tried : .plain
+                }
+                let next = methodCall(
+                    nexts, of: iteratorType, on: Typed(.local(Local(depth: 1, slot: slot)), makeIterator.type),
+                    place: .place(iterator), arguments: none, expecting: nil, named: "next", at: forStmt.sequence)
+                marks = outer
+                guard let next, case .optional(let element) = next.type else { return nil }
+                guard let pattern = pattern(forStmt.pattern, matching: element) else { return nil }
+                var body = statements(forStmt.body.statements)
+                if let whereClause = forStmt.whereClause, let condition = booleanCondition(whereClause.condition) {
+                    body = [.if(branches: [([.boolean(condition)], body)], otherwise: nil)]
+                }
+                let waited = Typed(.await(next), next.type)
+                let asked = forStmt.tryKeyword != nil ? Typed(.try(waited), next.type) : waited
+                return (.matches(.some(pattern), asked), body)
             }
-            let next = methodCall(
-                nexts, of: iteratorType, on: Typed(.local(Local(depth: 0, slot: slot)), makeIterator.type),
-                place: .place(iterator), arguments: none, expecting: nil, named: "next", at: forStmt.sequence)
-            marks = outer
-            guard let next, case .optional(let element) = next.type else { return nil }
-            guard let pattern = pattern(forStmt.pattern, matching: element) else { return nil }
-            var body = statements(forStmt.body.statements)
-            if let whereClause = forStmt.whereClause, let condition = booleanCondition(whereClause.condition) {
-                body = [.if(branches: [([.boolean(condition)], body)], otherwise: nil)]
-            }
-            let waited = Typed(.await(next), next.type)
-            let asked = forStmt.tryKeyword != nil ? Typed(.try(waited), next.type) : waited
-            return .block([.declare(slot, makeIterator), .while([.matches(.some(pattern), asked)], body: body)])
+            guard let (condition, body) = pass.resolved else { return nil }
+            return .block([.declare(slot, makeIterator), .while([condition], body: body, slots: pass.slots)])
         }
     }
 
