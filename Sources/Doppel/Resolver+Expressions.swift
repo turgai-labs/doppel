@@ -430,7 +430,7 @@ extension Resolver {
     func propertyValue(_ property: Property, of type: TypeDeclaration, on base: Typed, at node: some SyntaxProtocol)
         -> Typed?
     {
-        let propertyType = propertyType(property, of: type).substituting(typeBindings(of: base.type))
+        let propertyType = propertyType(property, of: type).substituting(withAssociated(typeBindings(of: base.type)))
         // A library type written in Swift, each initializer with its body, keeps what it stores as
         // any struct does.
         let storedAsWritten =

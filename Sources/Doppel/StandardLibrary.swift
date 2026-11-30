@@ -385,6 +385,12 @@ enum StandardLibrary {
         protocol Collection: Sequence {
             associatedtype Index: Comparable
             associatedtype SubSequence
+            /// Where its elements start, and where they end: one past the last.
+            var startIndex: Index { get }
+            var endIndex: Index { get }
+            /// The position after `i`.
+            func index(after i: Index) -> Index
+            subscript(position: Index) -> Element { get }
         }
 
         protocol BidirectionalCollection: Collection {}
@@ -764,18 +770,21 @@ enum StandardLibrary {
         }
 
         /// A collection's elements one at a time, from its start: what its `makeIterator()` gives. It
-        /// holds the elements as they were when it was made, as a copy of the collection does. Swift's
-        /// is generic over the collection; this one, over its element, which is what code reaches
-        /// through `makeIterator()` and `next()`.
-        struct IndexingIterator<Element>: IteratorProtocol {
-            private var remaining: [Element]
+        /// holds the collection as it was when it was made, and a position in it.
+        struct IndexingIterator<Elements: Collection>: IteratorProtocol {
+            private let elements: Elements
+            private var position: Elements.Index
 
-            init(_ elements: [Element]) {
-                remaining = elements
+            init(elements: Elements) {
+                self.elements = elements
+                position = elements.startIndex
             }
 
-            mutating func next() -> Element? {
-                remaining.isEmpty ? nil : remaining.removeFirst()
+            mutating func next() -> Elements.Element? {
+                guard position != elements.endIndex else { return nil }
+                let element = elements[position]
+                position = elements.index(after: position)
+                return element
             }
         }
 
@@ -784,8 +793,8 @@ enum StandardLibrary {
                 isEmpty ? nil : self[startIndex]
             }
 
-            func makeIterator() -> IndexingIterator<Element> {
-                IndexingIterator(Array(self))
+            func makeIterator() -> IndexingIterator<Self> {
+                IndexingIterator(elements: self)
             }
 
             var indices: [Index] {

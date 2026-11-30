@@ -841,7 +841,8 @@ extension Resolver {
             property.isNonmutatingSet
         {
             guard let base = expression(baseSyntax, expecting: nil) else { return nil }
-            let propertyType = propertyType(property, of: declaring).substituting(typeBindings(of: base.type))
+            let propertyType = propertyType(property, of: declaring).substituting(
+                withAssociated(typeBindings(of: base.type)))
             guard let value = expression(right, expecting: propertyType),
                 let converted = convert(value, to: propertyType, at: right, as: .assigned)
             else { return nil }

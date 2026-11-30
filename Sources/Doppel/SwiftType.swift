@@ -174,7 +174,9 @@ public indirect enum SwiftType: Hashable, Sendable, CustomStringConvertible {
     /// types they stand for where it's used, as `Value` is inside `Holder<Value>`.
     func isOpen(besides fixed: Set<String>) -> Bool {
         switch self {
-        case .parameter(let name): !fixed.contains(name)
+        // A fixed parameter's own types are fixed with it: `Elements.Element`, once `Elements` is.
+        case .parameter(let name):
+            !fixed.contains(name) && !fixed.contains(String(name.prefix { $0 != "." }))
         case .optional(let wrapped), .inout(let wrapped), .metatype(let wrapped): wrapped.isOpen(besides: fixed)
         case .array(let element): element.isOpen(besides: fixed)
         case .dictionary(let key, let value): key.isOpen(besides: fixed) || value.isOpen(besides: fixed)

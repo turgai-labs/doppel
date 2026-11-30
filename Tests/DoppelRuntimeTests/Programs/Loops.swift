@@ -121,6 +121,11 @@ actor Program {
         print("break", stopped.map { $0() })
         print("return", firstOver(5, in: [1, 2, 3, 4]) ?? -1)
 
+        var counted = 0
+        var walk = [5, 6, 7].makeIterator()
+        while let value = walk.next() { counted += value }
+        print("iterator", counted)
+
         var tally = Tally()
         tally.add([1, 2, 3])
         print("mutating", tally.total, tally.seen)
